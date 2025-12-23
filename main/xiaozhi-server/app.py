@@ -71,8 +71,14 @@ async def main():
     # 启动 WebSocket 服务器
     ws_server = WebSocketServer(config)
     ws_task = asyncio.create_task(ws_server.start())
-    # 启动 Simple http 服务器
-    ota_server = SimpleHttpServer(config)
+    
+    # 启动 Simple http 服务器（传入 VAD、ASR 和声纹识别提供者用于会议转写）
+    ota_server = SimpleHttpServer(
+        config,
+        vad=ws_server._vad,
+        asr=ws_server._asr,
+        voiceprint_provider=None  # 声纹识别提供者在连接时动态创建
+    )
     ota_task = asyncio.create_task(ota_server.start())
 
     read_config_from_api = config.get("read_config_from_api", False)
@@ -111,6 +117,14 @@ async def main():
         get_local_ip(),
         websocket_port,
     )
+    
+    # 显示会议转写端点地址
+    if ws_server._vad is not None and ws_server._asr is not None:
+        logger.bind(tag=TAG).info(
+            "会议转写地址是\tws://{}:{}/meeting/transcribe",
+            get_local_ip(),
+            port,
+        )
 
     logger.bind(tag=TAG).info(
         "=======上面的地址是websocket协议地址，请勿用浏览器访问======="

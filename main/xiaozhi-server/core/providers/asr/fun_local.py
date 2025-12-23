@@ -54,6 +54,10 @@ class ASRProvider(ASRProviderBase):
 
         # 确保输出目录存在
         os.makedirs(self.output_dir, exist_ok=True)
+        
+        # 检查模型文件是否完整，如果不完整则自动下载
+        self._ensure_model_downloaded()
+        
         with CaptureOutput():
             self.model = AutoModel(
                 model=self.model_dir,
@@ -62,6 +66,35 @@ class ASRProvider(ASRProviderBase):
                 hub="hf",
                 # device="cuda:0",  # 启用GPU加速
             )
+    
+    def _ensure_model_downloaded(self):
+        """确保模型文件已下载，如果缺失则自动下载"""
+        model_file = os.path.join(self.model_dir, "model.pt")
+        
+        # 检查模型权重文件是否存在
+        if not os.path.exists(model_file):
+            logger.bind(tag=TAG).warning(f"模型文件不存在: {model_file}，开始自动下载...")
+            
+            try:
+                from modelscope import snapshot_download
+                
+                # 确保模型目录存在
+                os.makedirs(self.model_dir, exist_ok=True)
+                
+                # 从 ModelScope 下载模型
+                logger.bind(tag=TAG).info("正在从 ModelScope 下载 SenseVoiceSmall 模型，请稍候...")
+                snapshot_download(
+                    'iic/SenseVoiceSmall',
+                    local_dir=self.model_dir
+                )
+                logger.bind(tag=TAG).info(f"模型下载完成: {self.model_dir}")
+                
+            except ImportError:
+                logger.bind(tag=TAG).error("modelscope 未安装，请运行: pip install modelscope")
+                raise RuntimeError("modelscope 未安装，无法自动下载模型")
+            except Exception as e:
+                logger.bind(tag=TAG).error(f"模型下载失败: {e}")
+                raise RuntimeError(f"模型下载失败: {e}")
 
     async def speech_to_text(
         self, opus_data: List[bytes], session_id: str, audio_format="opus"

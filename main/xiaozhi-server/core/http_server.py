@@ -1,18 +1,28 @@
 import asyncio
+import os
 from aiohttp import web
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
 from core.api.vision_handler import VisionHandler
+from core.meeting import MeetingTranscribeHandler
 
 TAG = __name__
 
 
 class SimpleHttpServer:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, vad=None, asr=None, voiceprint_provider=None):
         self.config = config
         self.logger = setup_logging()
         self.ota_handler = OTAHandler(config)
         self.vision_handler = VisionHandler(config)
+        
+        # 会议转写处理器（可选，需要 VAD 和 ASR）
+        self.meeting_handler = None
+        if vad is not None and asr is not None:
+            self.meeting_handler = MeetingTranscribeHandler(
+                config, vad, asr, voiceprint_provider
+            )
+            self.logger.bind(tag=TAG).info("会议转写处理器已初始化")
 
     def _get_websocket_url(self, local_ip: str, port: int) -> str:
         """获取websocket地址
@@ -74,6 +84,28 @@ class SimpleHttpServer:
                         ),
                     ]
                 )
+                
+                # 添加会议转写 WebSocket 端点
+                if self.meeting_handler is not None:
+                    app.add_routes(
+                        [
+                            web.get(
+                                "/meeting/transcribe", 
+                                self.meeting_handler.handle_connection
+                            ),
+                        ]
+                    )
+                    self.logger.bind(tag=TAG).info(
+                        f"会议转写端点已启用: ws://{host}:{port}/meeting/transcribe"
+                    )
+                
+                # 添加测试页面静态文件服务
+                test_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'test')
+                if os.path.exists(test_dir):
+                    app.router.add_static('/test/', test_dir, show_index=True)
+                    self.logger.bind(tag=TAG).info(
+                        f"测试页面已启用: http://{host}:{port}/test/meeting_demo.html"
+                    )
 
                 # 运行服务
                 runner = web.AppRunner(app)

@@ -8,7 +8,7 @@ websockets==14.2
 #--------- 以下是可升级的依赖
 pyyml==0.0.2
 silero_vad==6.1.0
-opuslib_next==1.1.5
+opuslib_next==1.1.2
 pydub==0.25.1
 funasr==1.2.7
 openai==2.8.1
@@ -39,4 +39,4 @@ PyJWT==2.10.1
 psutil==7.0.0
 portalocker==3.2.0
 Jinja2==3.1.6
-vosk==0.3.45
+vosk==0.3.44
