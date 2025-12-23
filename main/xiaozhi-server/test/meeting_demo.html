@@ -354,6 +354,15 @@
         startBtn.disabled = true;
         
         try {
+            // 检查是否支持 getUserMedia
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                // 检查是否是非安全上下文
+                if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+                    throw new Error('麦克风 API 需要安全上下文。请使用 localhost 访问：http://localhost:' + location.port + location.pathname);
+                }
+                throw new Error('浏览器不支持麦克风 API');
+            }
+            
             // 请求麦克风权限
             console.log('请求麦克风权限...');
             mediaStream = await navigator.mediaDevices.getUserMedia({ 

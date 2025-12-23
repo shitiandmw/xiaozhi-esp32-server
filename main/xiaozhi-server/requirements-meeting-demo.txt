@@ -1,0 +1,17 @@
+# 会议转写 Demo 额外依赖
+# 安装方式: pip install -r requirements-meeting-demo.txt
+# 
+# 注意: 如果遇到 datasets 版本冲突，请先卸载再安装:
+#   pip uninstall datasets -y
+#   pip install -r requirements-meeting-demo.txt
+
+# ModelScope 声纹识别核心依赖
+# datasets 必须使用 2.x 版本，3.x+ 与 modelscope 不兼容
+datasets>=2.18.0,<3.0.0
+
+# 音频处理依赖 (torchaudio 已在主 requirements.txt 中)
+soundfile>=0.12.0
+librosa>=0.10.0
+
+# ModelScope audio 任务依赖
+kaldiio>=2.18.0

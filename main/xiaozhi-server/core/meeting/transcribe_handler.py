@@ -20,6 +20,33 @@ from core.meeting.models import TranscriptMessage, MeetingSession
 TAG = __name__
 logger = setup_logging()
 
+# 全局本地声纹识别提供者（预加载，避免每个会话重复初始化）
+_local_voiceprint_provider = None
+_local_voiceprint_initialized = False
+
+
+def _get_local_voiceprint_provider():
+    """获取全局本地声纹识别提供者（懒加载单例）"""
+    global _local_voiceprint_provider, _local_voiceprint_initialized
+    
+    if not _local_voiceprint_initialized:
+        _local_voiceprint_initialized = True
+        try:
+            from core.meeting.local_voiceprint import LocalVoiceprintProvider
+            _local_voiceprint_provider = LocalVoiceprintProvider({
+                "similarity_threshold": 0.70
+            })
+            if _local_voiceprint_provider.enabled:
+                logger.bind(tag=TAG).info("本地声纹识别模型已预加载")
+            else:
+                logger.bind(tag=TAG).warning("本地声纹识别模型加载失败，将使用简化模式")
+                _local_voiceprint_provider = None
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"本地声纹识别初始化失败: {e}")
+            _local_voiceprint_provider = None
+    
+    return _local_voiceprint_provider
+
 
 class MeetingTranscribeHandler:
     """
@@ -60,6 +87,9 @@ class MeetingTranscribeHandler:
         self.vad_threshold_low = float(threshold_low) if threshold_low else 0.2
         self.silence_threshold_ms = int(min_silence_duration_ms) if min_silence_duration_ms else 1000
         self.frame_window_threshold = 3
+        
+        # 预加载本地声纹识别模型
+        self.local_voiceprint = _get_local_voiceprint_provider()
         
         logger.bind(tag=TAG).info(
             f"会议转写处理器初始化完成: VAD阈值={self.vad_threshold}, "
@@ -325,9 +355,7 @@ class MeetingTranscribeHandler:
                 return
             
             # 准备 WAV 数据用于声纹识别
-            wav_data = None
-            if self.voiceprint_provider and combined_pcm_data:
-                wav_data = self._pcm_to_wav(combined_pcm_data)
+            wav_data = self._pcm_to_wav(combined_pcm_data) if combined_pcm_data else None
             
             # 定义 ASR 任务
             asr_task = self.asr.speech_to_text(
@@ -336,7 +364,7 @@ class MeetingTranscribeHandler:
                 session.audio_format
             )
             
-            # 并行执行 ASR 和声纹识别
+            # 并行执行 ASR 和声纹识别（外部服务）
             if self.voiceprint_provider and wav_data:
                 voiceprint_task = self.voiceprint_provider.identify_speaker(
                     wav_data, 
@@ -370,9 +398,19 @@ class MeetingTranscribeHandler:
                 voiceprint_result = None
             
             # 获取说话人信息
-            speaker_id, speaker_name = session.speaker_manager.get_speaker_name(
-                voiceprint_result
-            )
+            # 优先使用外部声纹识别结果，否则使用本地声纹聚类
+            if voiceprint_result:
+                # 使用外部声纹识别结果
+                speaker_id, speaker_name = session.speaker_manager.get_speaker_name(
+                    voiceprint_result
+                )
+            elif wav_data and self.local_voiceprint and self.local_voiceprint.enabled:
+                # 使用预加载的本地声纹聚类
+                speaker_id, speaker_name, similarity = self.local_voiceprint.identify_or_create_speaker(wav_data)
+                logger.bind(tag=TAG).debug(f"本地声纹识别: {speaker_name}, 相似度={similarity:.3f}")
+            else:
+                # 回退到简化模式
+                speaker_id, speaker_name = session.speaker_manager.get_speaker_name(None)
             
             # 构建转写消息
             transcript = TranscriptMessage(

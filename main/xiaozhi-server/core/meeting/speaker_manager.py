@@ -3,6 +3,7 @@
 
 负责说话人 ID 分配和名称映射。
 支持已注册说话人（通过声纹识别）和未注册说话人的顺序标识符分配。
+支持本地声纹聚类（无需外部服务）。
 """
 
 from typing import Dict, Tuple, Optional
@@ -21,15 +22,26 @@ class SpeakerManager:
     对于已注册说话人：返回声纹识别的名称
     对于未注册说话人：分配顺序标识符（说话人1、说话人2...）
     
+    支持本地声纹聚类模式：
+    - 使用本地 3D-Speaker 模型进行声纹提取
+    - 基于相似度自动聚类说话人
+    
     Attributes:
         registered_speakers: 已注册说话人映射 (speaker_id -> name)
         unknown_speaker_count: 未注册说话人计数器
         unknown_speaker_map: 未注册说话人映射 (voiceprint_hash -> speaker_id)
         speaker_id_to_name: 说话人 ID 到名称的映射
+        local_voiceprint: 本地声纹识别提供者
     """
     
-    def __init__(self):
-        """初始化说话人管理器"""
+    def __init__(self, use_local_voiceprint: bool = True, voiceprint_config: dict = None):
+        """
+        初始化说话人管理器
+        
+        Args:
+            use_local_voiceprint: 是否使用本地声纹识别
+            voiceprint_config: 本地声纹识别配置
+        """
         # 已注册说话人映射：speaker_id -> name
         self.registered_speakers: Dict[str, str] = {}
         
@@ -37,12 +49,31 @@ class SpeakerManager:
         self.unknown_speaker_count: int = 0
         
         # 未注册说话人映射：用于跟踪同一未注册说话人
-        # 由于声纹识别返回 "未知说话人" 时无法区分不同的未知说话人，
-        # 我们使用简单的顺序分配策略
         self.unknown_speaker_map: Dict[str, str] = {}
         
         # 说话人 ID 到名称的映射（用于快速查找）
         self.speaker_id_to_name: Dict[str, str] = {}
+        
+        # 本地声纹识别提供者
+        self.local_voiceprint = None
+        self.use_local_voiceprint = use_local_voiceprint
+        
+        if use_local_voiceprint:
+            self._initialize_local_voiceprint(voiceprint_config)
+    
+    def _initialize_local_voiceprint(self, config: dict = None) -> None:
+        """初始化本地声纹识别"""
+        try:
+            from core.meeting.local_voiceprint import LocalVoiceprintProvider
+            self.local_voiceprint = LocalVoiceprintProvider(config or {})
+            if self.local_voiceprint.enabled:
+                logger.bind(tag=TAG).info("本地声纹识别已启用")
+            else:
+                logger.bind(tag=TAG).warning("本地声纹识别初始化失败，将使用简化模式")
+                self.local_voiceprint = None
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"本地声纹识别初始化失败: {e}")
+            self.local_voiceprint = None
     
     def get_speaker_name(self, voiceprint_result: Optional[str]) -> Tuple[str, str]:
         """
@@ -86,6 +117,33 @@ class SpeakerManager:
         
         return (speaker_id, speaker_name)
     
+    def get_speaker_by_audio(self, audio_data: bytes) -> Tuple[str, str]:
+        """
+        根据音频数据识别说话人（使用本地声纹聚类）
+        
+        Args:
+            audio_data: WAV 格式音频数据
+            
+        Returns:
+            Tuple[speaker_id, speaker_name]: 说话人 ID 和显示名称
+        """
+        if self.local_voiceprint and self.local_voiceprint.enabled:
+            # 使用本地声纹识别进行聚类
+            speaker_id, speaker_name, similarity = self.local_voiceprint.identify_or_create_speaker(audio_data)
+            
+            # 缓存映射关系
+            if speaker_id not in self.speaker_id_to_name:
+                self.speaker_id_to_name[speaker_id] = speaker_name
+            
+            logger.bind(tag=TAG).debug(
+                f"本地声纹识别: {speaker_name}, 相似度={similarity:.3f}"
+            )
+            
+            return (speaker_id, speaker_name)
+        else:
+            # 回退到简化模式：每次分配新说话人
+            return self.get_speaker_name(None)
+    
     def get_speaker_by_id(self, speaker_id: str) -> Optional[str]:
         """
         根据说话人 ID 获取名称
@@ -114,6 +172,8 @@ class SpeakerManager:
         Returns:
             说话人总数（包括已注册和未注册）
         """
+        if self.local_voiceprint and self.local_voiceprint.enabled:
+            return self.local_voiceprint.get_speaker_count()
         return len(self.speaker_id_to_name)
     
     def clear(self) -> None:
@@ -126,4 +186,9 @@ class SpeakerManager:
         self.unknown_speaker_count = 0
         self.unknown_speaker_map.clear()
         self.speaker_id_to_name.clear()
+        
+        # 清除本地声纹识别状态
+        if self.local_voiceprint:
+            self.local_voiceprint.clear()
+        
         logger.bind(tag=TAG).debug("说话人管理器状态已清除")

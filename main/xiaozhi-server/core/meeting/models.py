@@ -105,7 +105,11 @@ class MeetingSession:
         """初始化后处理，延迟导入 SpeakerManager 避免循环依赖"""
         if self.speaker_manager is None:
             from core.meeting.speaker_manager import SpeakerManager
-            self.speaker_manager = SpeakerManager()
+            # 默认启用本地声纹识别
+            self.speaker_manager = SpeakerManager(
+                use_local_voiceprint=True,
+                voiceprint_config={"similarity_threshold": 0.70}
+            )
     
     def clear(self) -> None:
         """
