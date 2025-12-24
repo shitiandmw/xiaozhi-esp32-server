@@ -15,3 +15,6 @@ librosa>=0.10.0
 
 # ModelScope audio 任务依赖
 kaldiio>=2.18.0
+
+# Fun-ASR-Nano 模型依赖 (基于 Qwen LLM 架构)
+transformers>=4.37.0

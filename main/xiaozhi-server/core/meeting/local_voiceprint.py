@@ -54,7 +54,7 @@ class LocalVoiceprintProvider:
                 - model_dir: 本地模型目录
         """
         self.config = config or {}
-        self.similarity_threshold = float(self.config.get("similarity_threshold", 0.75))
+        self.similarity_threshold = float(self.config.get("similarity_threshold", 0.65))
         self.model_id = self.config.get("model_id", "iic/speech_campplus_sv_zh-cn_16k-common")
         self.model_dir = self.config.get("model_dir", "models/speech_campplus_sv")
         

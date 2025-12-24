@@ -51,6 +51,9 @@ class ASRProvider(ASRProviderBase):
         self.model_dir = config.get("model_dir")
         self.output_dir = config.get("output_dir")  # 修正配置键名
         self.delete_audio_file = delete_audio_file
+        
+        # ASR 调用锁，确保同一时间只有一个 ASR 任务在运行
+        self._lock = asyncio.Lock()
 
         # 确保输出目录存在
         os.makedirs(self.output_dir, exist_ok=True)
@@ -81,10 +84,20 @@ class ASRProvider(ASRProviderBase):
                 # 确保模型目录存在
                 os.makedirs(self.model_dir, exist_ok=True)
                 
+                # 根据模型目录名称判断要下载的模型
+                model_name = os.path.basename(self.model_dir)
+                
+                if "paraformer" in model_name.lower():
+                    model_id = 'iic/speech_paraformer-large-vad-punc_asr_nat-zh-cn-16k-common-vocab8404-pytorch'
+                    logger.bind(tag=TAG).info("正在从 ModelScope 下载 Paraformer-zh 模型，请稍候...")
+                else:
+                    # 默认下载 SenseVoiceSmall
+                    model_id = 'iic/SenseVoiceSmall'
+                    logger.bind(tag=TAG).info("正在从 ModelScope 下载 SenseVoiceSmall 模型，请稍候...")
+                
                 # 从 ModelScope 下载模型
-                logger.bind(tag=TAG).info("正在从 ModelScope 下载 SenseVoiceSmall 模型，请稍候...")
                 snapshot_download(
-                    'iic/SenseVoiceSmall',
+                    model_id,
                     local_dir=self.model_dir
                 )
                 logger.bind(tag=TAG).info(f"模型下载完成: {self.model_dir}")
@@ -103,68 +116,70 @@ class ASRProvider(ASRProviderBase):
         file_path = None
         retry_count = 0
 
-        while retry_count < MAX_RETRIES:
-            try:
-                # 合并所有opus数据包
-                if audio_format == "pcm":
-                    pcm_data = opus_data
-                else:
-                    pcm_data = self.decode_opus(opus_data)
+        # 使用锁确保同一时间只有一个 ASR 任务在运行
+        async with self._lock:
+            while retry_count < MAX_RETRIES:
+                try:
+                    # 合并所有opus数据包
+                    if audio_format == "pcm":
+                        pcm_data = opus_data
+                    else:
+                        pcm_data = self.decode_opus(opus_data)
 
-                combined_pcm_data = b"".join(pcm_data)
+                    combined_pcm_data = b"".join(pcm_data)
 
-                # 检查磁盘空间
-                if not self.delete_audio_file:
-                    free_space = shutil.disk_usage(self.output_dir).free
-                    if free_space < len(combined_pcm_data) * 2:  # 预留2倍空间
-                        raise OSError("磁盘空间不足")
+                    # 检查磁盘空间
+                    if not self.delete_audio_file:
+                        free_space = shutil.disk_usage(self.output_dir).free
+                        if free_space < len(combined_pcm_data) * 2:  # 预留2倍空间
+                            raise OSError("磁盘空间不足")
 
-                # 判断是否保存为WAV文件
-                if self.delete_audio_file:
-                    pass
-                else:
-                    file_path = self.save_audio_to_file(pcm_data, session_id)
+                    # 判断是否保存为WAV文件
+                    if self.delete_audio_file:
+                        pass
+                    else:
+                        file_path = self.save_audio_to_file(pcm_data, session_id)
 
-                # 语音识别 - 使用线程池避免阻塞事件循环
-                start_time = time.time()
-                result = await asyncio.to_thread(
-                    self.model.generate,
-                    input=combined_pcm_data,
-                    cache={},
-                    language="auto",
-                    use_itn=True,
-                    batch_size_s=60,
-                )
-                text = await asyncio.to_thread(rich_transcription_postprocess, result[0]["text"])
-                logger.bind(tag=TAG).debug(
-                    f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {text}"
-                )
-
-                return text, file_path
-
-            except OSError as e:
-                retry_count += 1
-                if retry_count >= MAX_RETRIES:
-                    logger.bind(tag=TAG).error(
-                        f"语音识别失败（已重试{retry_count}次）: {e}", exc_info=True
+                    # 语音识别 - 使用线程池避免阻塞事件循环
+                    start_time = time.time()
+                    result = await asyncio.to_thread(
+                        self.model.generate,
+                        input=combined_pcm_data,
+                        cache={},
+                        language="zh",
+                        use_itn=True,
+                        batch_size_s=60,
                     )
-                    return "", file_path
-                logger.bind(tag=TAG).warning(
-                    f"语音识别失败，正在重试（{retry_count}/{MAX_RETRIES}）: {e}"
-                )
-                time.sleep(RETRY_DELAY)
+                    text = await asyncio.to_thread(rich_transcription_postprocess, result[0]["text"])
+                    logger.bind(tag=TAG).debug(
+                        f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {text}"
+                    )
 
-            except Exception as e:
-                logger.bind(tag=TAG).error(f"语音识别失败: {e}", exc_info=True)
-                return "", file_path
+                    return text, file_path
 
-            finally:
-                # 文件清理逻辑
-                if self.delete_audio_file and file_path and os.path.exists(file_path):
-                    try:
-                        os.remove(file_path)
-                        logger.bind(tag=TAG).debug(f"已删除临时音频文件: {file_path}")
-                    except Exception as e:
+                except OSError as e:
+                    retry_count += 1
+                    if retry_count >= MAX_RETRIES:
                         logger.bind(tag=TAG).error(
-                            f"文件删除失败: {file_path} | 错误: {e}"
+                            f"语音识别失败（已重试{retry_count}次）: {e}", exc_info=True
                         )
+                        return "", file_path
+                    logger.bind(tag=TAG).warning(
+                        f"语音识别失败，正在重试（{retry_count}/{MAX_RETRIES}）: {e}"
+                    )
+                    await asyncio.sleep(RETRY_DELAY)
+
+                except Exception as e:
+                    logger.bind(tag=TAG).error(f"语音识别失败: {e}", exc_info=True)
+                    return "", file_path
+
+                finally:
+                    # 文件清理逻辑
+                    if self.delete_audio_file and file_path and os.path.exists(file_path):
+                        try:
+                            os.remove(file_path)
+                            logger.bind(tag=TAG).debug(f"已删除临时音频文件: {file_path}")
+                        except Exception as e:
+                            logger.bind(tag=TAG).error(
+                                f"文件删除失败: {file_path} | 错误: {e}"
+                            )

@@ -291,6 +291,15 @@ ASR:
     type: fun_local
     model_dir: models/SenseVoiceSmall
     output_dir: tmp/
+  FunASRNano:
+    # Fun-ASR-Nano-2512 端到端语音识别大模型（2025年12月发布）
+    # 特点：800M参数，支持31种语言，7种中文方言，26种地区口音，歌词识别
+    # 模型会自动从 ModelScope 下载
+    type: fun_nano_local
+    model_dir: FunAudioLLM/Fun-ASR-Nano-2512
+    output_dir: tmp/
+    language: 中文  # 可选：中文、英文、日文等
+    device: cpu  # 可选：cpu、cuda:0
   FunASRServer:
     # 独立部署FunASR，使用FunASR的API服务，只需要五句话
     # 第一句：mkdir -p ./funasr-runtime-resources/models

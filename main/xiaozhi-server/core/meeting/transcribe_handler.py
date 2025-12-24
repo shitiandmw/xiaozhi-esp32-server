@@ -34,7 +34,7 @@ def _get_local_voiceprint_provider():
         try:
             from core.meeting.local_voiceprint import LocalVoiceprintProvider
             _local_voiceprint_provider = LocalVoiceprintProvider({
-                "similarity_threshold": 0.70
+                "similarity_threshold": 0.65
             })
             if _local_voiceprint_provider.enabled:
                 logger.bind(tag=TAG).info("本地声纹识别模型已预加载")

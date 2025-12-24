@@ -108,7 +108,7 @@ class MeetingSession:
             # 默认启用本地声纹识别
             self.speaker_manager = SpeakerManager(
                 use_local_voiceprint=True,
-                voiceprint_config={"similarity_threshold": 0.70}
+                voiceprint_config={"similarity_threshold": 0.65}
             )
     
     def clear(self) -> None:

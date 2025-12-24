@@ -20,11 +20,11 @@ wav_file = "data/debug_audio/meeting_11ca01c9_1766401545.wav"
 
 print(f"测试文件: {wav_file}")
 
-# 识别
+# 识别 - 使用 zh 参数指定中文
 result = model.generate(
     input=wav_file,
     cache={},
-    language="auto",
+    language="zh",
     use_itn=True,
     batch_size_s=60,
 )
